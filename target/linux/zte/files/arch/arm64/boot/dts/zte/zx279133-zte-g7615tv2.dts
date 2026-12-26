@@ -1,26 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 /*
- * ZTE ZXHN G7615TV2 (China Telecom VID162), RAM-only wired-management DTS.
+ * ZTE ZXHN G7615TV2 (China Telecom VID162), RAM-only management DTS.
  *
- * Verified on this unit:
- *   - ZX279133, 512 MiB RAM, OEM FIT configuration conf@133wifi
- *   - MDIO0 discovers PHY addresses 10, 11, 12, 13, all ID 84b9:5032
- *   - PCIe0/1 host links and MT7916 endpoints are present
- *   - SPI-NAND factory partitions are exposed read-only only
+ * Hardware evidence:
+ *   - OEM FIT uses conf@133wifi; 512 MiB RAM.
+ *   - MDIO0 scan finds PHY10..13 (ID 84b9:5032); PHY10's MAC attachment
+ *     is not proven and is deliberately not assigned to a GE port.
+ *   - The shared ZX279133 ONU topology maps SMAC1..3 to MDIO0 PHY11..13.
  *
- * Wired layout follows the ZX279133 direct-SMAC driver port map:
- *   reg=3 / SMAC3 / PHY13 -> lan1
- *   reg=2 / SMAC2 / PHY12 -> lan2
- *   reg=1 / SMAC1 / PHY11 -> lan3
- *   reg=0 / SMAC0 / PHY10 -> lan4
+ * Preserve the shared NPPT + UNI-SerDes + XPCS0 data path. Expose only the
+ * three verified direct-GE ports as LAN2..LAN4, matching the previously
+ * tested G7615V2 port numbering. The board-scoped rc.local overlay configures
+ * br-lan at 192.168.1.1 and starts DHCP/uHTTPd for RAM-only recovery.
  *
- * The NPPT/UNI-SerDes conduit is kept separate as "wan"; it is not added to
- * br-lan. No unverified external-PHY reset GPIO or PON laser GPIO is guessed.
- * Wi-Fi is deliberately omitted from this management image while the current
- * MT7915E autoload path is under investigation.
- *
- * This image is initramfs/FIT RAM boot only. It emits no sysupgrade image and
- * does not define a writable NAND layout.
+ * This profile emits initramfs/FIT only. It does not emit sysupgrade images,
+ * write NAND, or define the unresolved kernel/rootfs slot layout.
  */
 /dts-v1/;
 
