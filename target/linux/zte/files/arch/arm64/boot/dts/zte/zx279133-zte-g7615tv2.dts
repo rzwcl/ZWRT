@@ -1,5 +1,5 @@
 /*
- * ZTE ZXHN G7615TV2 (China Telecom VID162), RAM-only management DTS.
+ * ZTE ZXHN G7615TV2 (China Telecom VID162), wired-management + NAND/UBI DTS.
  *
  * Hardware evidence:
  *   - OEM FIT uses conf@133wifi; 512 MiB RAM.
@@ -13,8 +13,11 @@
  * br-lan at 192.168.1.1 and starts DHCP/uHTTPd for RAM-only recovery.
  * The rc.local setup is idempotent and scoped to the VID162 board name.
  *
- * This profile emits initramfs/FIT only. It does not emit sysupgrade images,
- * write NAND, or define the unresolved kernel/rootfs slot layout.
+ * The first six factory partitions remain read-only. The remaining flash is
+ * mapped as a 16 MiB raw FIT kernel, 216 MiB shared UBI, and a 1 MiB tail
+ * reservation for the NAND bad-block table. This candidate map is derived
+ * from the OEM slot offsets and related ZX279133 layouts; verify the actual
+ * VID162 U-Boot map and complete NAND backup before any persistent write.
  */
 /dts-v1/;
 
@@ -164,6 +167,23 @@
 			partition@1100000 {
 				label = "dbus";
 				reg = <0x01100000 0x00600000>;
+				read-only;
+			};
+
+			partition@1700000 {
+				label = "kernel";
+				reg = <0x01700000 0x01000000>;
+			};
+
+			partition@2700000 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x02700000 0x0d800000>;
+			};
+
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0x0ff00000 0x00100000>;
 				read-only;
 			};
 		};
