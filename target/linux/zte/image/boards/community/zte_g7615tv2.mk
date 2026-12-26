@@ -2,8 +2,8 @@
 #
 # ZTE ZXHN G7615TV2 (China Telecom, VID162) -- wired-management RAM profile.
 #
-# Four MDIO0 PHYs (10..13) are exposed through the ZX279133 direct-SMAC path.
-# The NPPT/UNI-SerDes path is kept as a separate WAN interface.
+# The shared ONU DTSI maps MDIO0 PHY11..13 to direct SMAC1..3 (LAN2..LAN4).
+# Keep NPPT + UNI-SerDes + XPCS0 enabled as the common Ethernet data path.
 #
 # MT7915E is intentionally not installed in this recovery image: normal boot
 # currently stalls when its PCI probe begins. Re-enable Wi-Fi after the
@@ -32,8 +32,7 @@ define Device/zte_g7615tv2
 	dropbear \
 	dnsmasq-full \
 	firewall4 \
-	nftables-json \
-	zte-wlan-caldata
+	nftables-json
   IMAGES :=
   SUPPORTED_DEVICES := zte,g7615tv2 zte,zxhn-g7615tv2
 endef
