@@ -11,6 +11,7 @@
  * three verified direct-GE ports as LAN2..LAN4, matching the previously
  * tested G7615V2 port numbering. The board-scoped rc.local overlay configures
  * br-lan at 192.168.1.1 and starts DHCP/uHTTPd for RAM-only recovery.
+ * The rc.local setup is idempotent and scoped to the VID162 board name.
  *
  * This profile emits initramfs/FIT only. It does not emit sysupgrade images,
  * write NAND, or define the unresolved kernel/rootfs slot layout.
