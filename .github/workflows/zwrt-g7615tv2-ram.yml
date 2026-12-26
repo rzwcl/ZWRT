@@ -95,6 +95,19 @@ jobs:
           CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+          CONFIG_PACKAGE_luci-base=y
+          CONFIG_PACKAGE_luci-mod-admin-full=y
+          CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-theme-bootstrap=y
+          CONFIG_PACKAGE_uhttpd=y
+          CONFIG_PACKAGE_uhttpd-mod-ubus=y
+          CONFIG_PACKAGE_uhttpd-mod-ucode=y
+          CONFIG_PACKAGE_dropbear=y
+          CONFIG_PACKAGE_dnsmasq-full=y
+          CONFIG_PACKAGE_firewall4=y
+          CONFIG_PACKAGE_nftables-json=y
+          CONFIG_PACKAGE_kmod-zte-direct-ge=y
+          CONFIG_PACKAGE_kmod-zte-npu-pon=y
           EOF
           make defconfig 2>&1 | tee defconfig.log
           grep -qx 'CONFIG_TARGET_zte=y' .config
@@ -102,6 +115,13 @@ jobs:
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config
+          for pkg in luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap uhttpd uhttpd-mod-ubus uhttpd-mod-ucode dropbear dnsmasq-full firewall4 nftables-json kmod-zte-direct-ge kmod-zte-npu-pon; do
+            grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "Required package missing after defconfig: ${pkg}"; exit 1; }
+          done
+          if grep -qx 'CONFIG_PACKAGE_kmod-mt7915e=y' .config; then
+            echo "MT7915E must stay out of the wired-management recovery image."
+            exit 1
+          fi
 
       - name: Download sources and check disk
         run: |
@@ -210,6 +230,16 @@ jobs:
           grep -q 'initrd-1' fit-list.txt
           grep -q 'fdt-1' fit-list.txt
           grep -q 'kernel-1' fit-list.txt
+
+          NPPT_STATUS="$(fdtget -t s "$DTB" /soc/ethernet@19000000 status)"
+          NPPT_LABEL="$(fdtget -t s "$DTB" /soc/ethernet@19000000 label)"
+          [ "$NPPT_STATUS" = "okay" ]
+          [ "$NPPT_LABEL" = "wan" ]
+          for pair in "3:lan1" "2:lan2" "1:lan3" "0:lan4"; do
+            reg="${pair%%:*}"
+            label="${pair#*:}"
+            [ "$(fdtget -t s "$DTB" "/soc/ethernet@19000000/ge-ports/port@${reg}" label)" = "$label" ]
+          done
           printf '%s\\n' "$FDT_DESC" | grep -q 'zte_g7615tv2'
 
           sha256sum "$ITB" "$DTB" > SHA256SUMS
