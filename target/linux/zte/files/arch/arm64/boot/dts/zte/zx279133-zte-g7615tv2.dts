@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Diagnostic RAM-only Device Tree for ZTE ZXHN G7615TV2 (China Telecom, VID162).
+ *
+ * Verified from the P1N66 OEM FIT / conf@133wifi and supplied hardware data:
+ *   - SoC: ZX279133, dual Cortex-A53
+ *   - RAM: 512 MiB at 0x80000000
+ *   - OEM FIT configuration: conf@133wifi
+ *   - Both PCIe controllers are enabled in the OEM Wi-Fi DTB
+ *   - Two MT7916 devices are present (PCI IDs 14c3:790a and 14c3:7906)
+ *   - Both MDIO controllers are enabled in the OEM Wi-Fi DTB
+ *
+ * This is deliberately a first-stage discovery DTS, NOT the final board DTS:
+ *   - NPPT / Ethernet / PON are left disabled until the TV2 port topology,
+ *     MDIO bus/address, and PON service wiring are validated for this board.
+ *   - No PON I2C pins, laser TXP/OPSD GPIOs, PHY reset GPIOs, LEDs, or keys
+ *     are guessed or copied from the VID77 G7615V2.
+ *   - USB stays at the SoC default (disabled) until the physical ports are
+ *     confirmed and mapped.
+ *   - Only the six confirmed, non-overlapping factory partitions before
+ *     kernel1 are exposed, all read-only. Ambiguous kernel/rootfs slot regions
+ *     are deliberately omitted from this diagnostic DTS.
+ *   - The OEM DTB itself has no VID field. board_info_id=162 below is NEW
+ *     ZWRT metadata, not a property extracted from the OEM DTB.
+ *
+ * First-stage purpose: compile and boot via UART/TFTP as an initramfs FIT,
+ * then validate PCIe/MT7916 and inspect MDIO / network hardware from Linux.
+ */
+/dts-v1/;
+
+#include "zx279133.dtsi"
+
+/ {
+	model = "ZTE ZXHN G7615TV2";
+	compatible = "zte,g7615tv2", "zte,zxhn-g7615tv2", "zte,zx279133";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* 32 MiB WOE DDR window used by the dual-MT7916 Wi-Fi path. */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+	};
+
+	soc {
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			/* ZWRT-added board metadata: decimal VID 162 (0xa2). */
+			board_info_id = <0xa2>;
+			board_info_name = "G7615TV2", "VID162";
+		};
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+/* Keep the watchdog off during first RAM bring-up and diagnosis. */
+&watchdog0 {
+	status = "disabled";
+};
+
+/* OEM fdt@133wifi enables both MDIO controllers. No PHY address or reset
+ * GPIO is declared here; identify the real bus and PHY before adding handles.
+ */
+&mdio0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdio0_pins>;
+	status = "okay";
+};
+
+&mdio1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdio1_pins>;
+	status = "okay";
+};
+
+/* Two OEM-enabled PCIe roots serve the two MT7916 devices. */
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};
+
+/* Explicit guardrails: do not start unverified Ethernet/PON/SerDes blocks. */
+&nppt {
+	status = "disabled";
+};
+
+&pon_serdes {
+	status = "disabled";
+};
+
+&uni_serdes {
+	status = "disabled";
+};
+
+&xpcs0 {
+	status = "disabled";
+};
+
+&xpcs1 {
+	status = "disabled";
+};
+
+/*
+ * Expose only the confirmed factory/calibration/configuration area as
+ * read-only MTD partitions. The overlapping kernel1/kernel2/rootfs1/rootfs2
+ * descriptions are intentionally omitted until their slot semantics are
+ * resolved. The initramfs profile emits no sysupgrade image.
+ */
+&spifc {
+	spi-max-frequency = <50000000>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		partitions-only;
+		spi-max-frequency = <50000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00300000>;
+				read-only;
+			};
+
+			partition@300000 {
+				label = "others";
+				reg = <0x00300000 0x00200000>;
+				read-only;
+			};
+
+			partition@500000 {
+				label = "parameter tags";
+				reg = <0x00500000 0x00200000>;
+				read-only;
+			};
+
+			partition@700000 {
+				label = "wlan";
+				reg = <0x00700000 0x00200000>;
+				read-only;
+			};
+
+			partition@900000 {
+				label = "usercfg";
+				reg = <0x00900000 0x00800000>;
+				read-only;
+			};
+
+			partition@1100000 {
+				label = "dbus";
+				reg = <0x01100000 0x00600000>;
+				read-only;
+			};
+		};
+	};
+};

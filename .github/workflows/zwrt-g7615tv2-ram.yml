@@ -1,0 +1,256 @@
+name: ZWRT G7615TV2 RAM-only Initramfs
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - next
+    paths:
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615tv2.dts'
+      - 'target/linux/zte/image/boards/community/zte_g7615tv2.mk'
+      - '.github/workflows/zwrt-g7615tv2-ram.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-g7615tv2-ram-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ram-only:
+    name: Build G7615TV2 conf@133wifi initramfs FIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Show source identity and disk space
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git status --short
+          df -h
+
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          echo "Disk before cleanup:"
+          df -h /
+          du -sh /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          echo "Disk after cleanup:"
+          df -h /
+
+      - name: Install Linux build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar file flex \
+            gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
+            intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            7zip patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd \
+            u-boot-tools fakeroot
+
+      - name: Verify runner environment and required tools
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          echo "Runner OS: ${PRETTY_NAME:-unknown}"
+          uname -a
+          nproc
+          free -h
+          df -h /
+          for tool in make gcc g++ dtc mkimage fdtget fakeroot; do
+            echo "--- $tool ---"
+            command -v "$tool"
+          done
+
+      - name: Install feeds and check disk
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          du -sh feeds package/feeds 2>/dev/null || true
+          df -h /
+
+      - name: Configure G7615TV2 RAM-only build
+        run: |
+          set -euo pipefail
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+          EOF
+          make defconfig 2>&1 | tee defconfig.log
+          grep -qx 'CONFIG_TARGET_zte=y' .config
+          grep -qx 'CONFIG_TARGET_zte_zx279133=y' .config
+          grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config
+
+      - name: Download sources and check disk
+        run: |
+          set -euo pipefail
+          make download -j"$(nproc)" 2>&1 | tee download.log
+          du -sh dl 2>/dev/null || true
+          df -h /
+          free_bytes="$(df -P -B1 / | awk 'NR==2 {print $4}')"
+          echo "Free bytes after download: ${free_bytes}"
+          if [ "${free_bytes}" -lt $((8 * 1024 * 1024 * 1024)) ]; then
+            echo "Insufficient free disk space after download; need at least 8 GiB."
+            exit 1
+          fi
+
+      - name: Build and record disk usage
+        run: |
+          set -euo pipefail
+
+          {
+            echo "BUILD_DISK_BEFORE"
+            echo "BUILD_FREE_BYTES_BEFORE=$(df -P -B1 / | awk 'NR==2 {print $4}')"
+            df -h /
+            df -P -B1 /
+          } | tee build-disk.log
+
+          set +e
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+          BUILD_RC="${PIPESTATUS[0]}"
+          set -e
+
+          {
+            echo "BUILD_EXIT_CODE=${BUILD_RC}"
+            echo "BUILD_DISK_AFTER"
+            echo "BUILD_FREE_BYTES_AFTER=$(df -P -B1 / | awk 'NR==2 {print $4}')"
+            df -h /
+            df -P -B1 /
+          } | tee -a build-disk.log
+
+          if [ "${BUILD_RC}" -ne 0 ]; then
+            free_after="$(df -P -B1 / | awk 'NR==2 {print $4}')"
+            if grep -Eiq 'No space left on device|ENOSPC|Disk quota exceeded|not enough space' build.log; then
+              echo "BUILD_FAILURE_CLASS=disk_space_exhausted" | tee -a build-disk.log
+            elif [ "${free_after}" -lt $((512 * 1024 * 1024)) ]; then
+              echo "BUILD_FAILURE_CLASS=disk_space_suspected_low_free_space" | tee -a build-disk.log
+            else
+              echo "BUILD_FAILURE_CLASS=compile_or_other_error" | tee -a build-disk.log
+            fi
+            exit "${BUILD_RC}"
+          fi
+
+          echo "BUILD_FAILURE_CLASS=none" | tee -a build-disk.log
+
+      - name: Verify FIT, DTB, initramfs and SHA256
+        id: verify
+        run: |
+          set -euo pipefail
+
+          mapfile -t itbs < <(
+            find bin/targets/zte/zx279133 -maxdepth 1 -type f \
+              -name '*zte_g7615tv2*-initramfs.itb' -print
+          )
+          if [ "${#itbs[@]}" -ne 1 ]; then
+            echo "Expected exactly one G7615TV2 initramfs.itb, found ${#itbs[@]}"
+            printf '%s\\n' "${itbs[@]}"
+            exit 1
+          fi
+          ITB="${itbs[0]}"
+          test -s "$ITB"
+
+          DTB="$(find build_dir -type f -name 'image-zx279133-zte-g7615tv2.dtb' -print -quit)"
+          if [ -z "$DTB" ] || [ ! -s "$DTB" ]; then
+            echo "Missing build_dir DTB image-zx279133-zte-g7615tv2.dtb"
+            exit 1
+          fi
+
+          if find bin/targets/zte/zx279133 -maxdepth 1 -type f \
+              -name '*zte_g7615tv2*sysupgrade*' -print -quit | grep -q .; then
+            echo "Unexpected G7615TV2 sysupgrade artifact found"
+            exit 1
+          fi
+
+          command -v mkimage
+          command -v fdtget
+          mkimage -l "$ITB" | tee fit-list.txt
+
+          DEFAULT_CONF="$(fdtget -t s "$ITB" /configurations default)"
+          KERNEL="$(fdtget -t s "$ITB" /configurations/conf@133wifi kernel)"
+          FDT="$(fdtget -t s "$ITB" /configurations/conf@133wifi fdt)"
+          INITRD="$(fdtget -t s "$ITB" /configurations/conf@133wifi ramdisk)"
+          FDT_DESC="$(fdtget -t s "$ITB" /images/fdt-1 description)"
+
+          {
+            echo "FIT=$ITB"
+            echo "DTB=$DTB"
+            echo "DEFAULT_CONFIG=$DEFAULT_CONF"
+            echo "CONFIG_KERNEL=$KERNEL"
+            echo "CONFIG_FDT=$FDT"
+            echo "CONFIG_RAMDISK=$INITRD"
+            echo "FDT_DESCRIPTION=$FDT_DESC"
+          } | tee fit-checks.txt
+
+          [ "$DEFAULT_CONF" = "conf@133wifi" ]
+          [ "$KERNEL" = "kernel-1" ]
+          [ "$FDT" = "fdt-1" ]
+          [ "$INITRD" = "initrd-1" ]
+          grep -q 'initrd-1' fit-list.txt
+          grep -q 'fdt-1' fit-list.txt
+          grep -q 'kernel-1' fit-list.txt
+          printf '%s\\n' "$FDT_DESC" | grep -q 'zte_g7615tv2'
+
+          sha256sum "$ITB" "$DTB" > SHA256SUMS
+          cat SHA256SUMS
+
+          {
+            echo "### G7615TV2 RAM-only initramfs result"
+            echo ""
+            echo "SHA256:"
+            cat SHA256SUMS
+            echo ""
+            echo "- FIT config: conf@133wifi"
+            echo "- kernel node: kernel-1"
+            echo "- DTB node: fdt-1"
+            echo "- initramfs node: initrd-1"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "ITB=$ITB" >> "$GITHUB_ENV"
+          echo "DTB=$DTB" >> "$GITHUB_ENV"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zwrt-g7615tv2-build-logs
+          path: |
+            defconfig.log
+            download.log
+            build.log
+            build-disk.log
+          if-no-files-found: warn
+
+      - name: Upload RAM-only artifacts
+        if: success()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zwrt-g7615tv2-ram-initramfs
+          path: |
+            ${{ env.ITB }}
+            ${{ env.DTB }}
+            SHA256SUMS
+            fit-list.txt
+            fit-checks.txt
+          if-no-files-found: error
