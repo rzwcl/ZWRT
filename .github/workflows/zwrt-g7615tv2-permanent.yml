@@ -1,0 +1,298 @@
+name: ZWRT G7615TV2 RAM + NAND/UBI images
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/g7615tv2-nand-ubi
+    paths:
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615tv2.dts'
+      - 'target/linux/zte/image/boards/community/zte_g7615tv2.mk'
+      - '.github/workflows/zwrt-g7615tv2-permanent.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-g7615tv2-permanent
+  cancel-in-progress: true
+
+jobs:
+  build-ram-and-nand:
+    name: Build G7615TV2 RAM recovery + NAND/UBI sysupgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Show source identity and disk space
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git status --short
+          df -h
+
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
+
+      - name: Install Linux build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar file flex \
+            gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
+            intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            7zip patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd \
+            u-boot-tools fakeroot
+
+      - name: Install feeds and check disk
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          df -h /
+
+      - name: Configure G7615TV2 dual-output build
+        run: |
+          set -euo pipefail
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+          CONFIG_PACKAGE_luci-base=y
+          CONFIG_PACKAGE_luci-mod-admin-full=y
+          CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-theme-bootstrap=y
+          CONFIG_PACKAGE_uhttpd=y
+          CONFIG_PACKAGE_uhttpd-mod-ubus=y
+          CONFIG_PACKAGE_uhttpd-mod-ucode=y
+          CONFIG_PACKAGE_dropbear=y
+          CONFIG_PACKAGE_dnsmasq-full=y
+          CONFIG_PACKAGE_firewall4=y
+          CONFIG_PACKAGE_nftables-json=y
+          CONFIG_PACKAGE_kmod-zte-direct-ge=y
+          CONFIG_PACKAGE_kmod-zte-npu-pon=y
+          EOF
+          make defconfig 2>&1 | tee defconfig.log
+          grep -qx 'CONFIG_TARGET_zte=y' .config
+          grep -qx 'CONFIG_TARGET_zte_zx279133=y' .config
+          grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config
+          grep -qx 'CONFIG_PACKAGE_kmod-zte-direct-ge=y' .config
+          grep -qx 'CONFIG_PACKAGE_kmod-zte-npu-pon=y' .config
+          if grep -qx 'CONFIG_PACKAGE_kmod-mt7915e=y' .config; then
+            echo "MT7915E must stay out until its PCI probe issue is resolved."
+            exit 1
+          fi
+
+      - name: Download sources
+        run: |
+          set -euo pipefail
+          make download -j"$(nproc)" 2>&1 | tee download.log
+          df -h /
+          free_bytes="$(df -P -B1 / | awk 'NR==2 {print $4}')"
+          if [ "${free_bytes}" -lt $((8 * 1024 * 1024 * 1024)) ]; then
+            echo "Insufficient free disk space after download; need at least 8 GiB."
+            exit 1
+          fi
+
+      - name: Build both image types
+        run: |
+          set -euo pipefail
+          set +e
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+          BUILD_RC="${PIPESTATUS[0]}"
+          set -e
+          if [ "${BUILD_RC}" -ne 0 ]; then
+            exit "${BUILD_RC}"
+          fi
+          df -h /
+
+      - name: Verify RAM FIT, sysupgrade, partition map and hashes
+        id: verify
+        run: |
+          set -euo pipefail
+          OUT="bin/targets/zte/zx279133"
+          mapfile -t RAMS < <(find "$OUT" -maxdepth 1 -type f -name '*zte_g7615tv2*-initramfs.itb' -print)
+          mapfile -t SYSUPGRADES < <(find "$OUT" -maxdepth 1 -type f -name '*zte_g7615tv2*sysupgrade.bin' -print)
+          if [ "${#RAMS[@]}" -ne 1 ]; then
+            echo "Expected one G7615TV2 initramfs FIT, found ${#RAMS[@]}"
+            printf '%s\\n' "${RAMS[@]}"
+            exit 1
+          fi
+          if [ "${#SYSUPGRADES[@]}" -ne 1 ]; then
+            echo "Expected one G7615TV2 sysupgrade image, found ${#SYSUPGRADES[@]}"
+            printf '%s\\n' "${SYSUPGRADES[@]}"
+            exit 1
+          fi
+          RAM_FIT="${RAMS[0]}"
+          SYSUPGRADE="${SYSUPGRADES[0]}"
+          DTB="$(find build_dir -type f -name 'image-zx279133-zte-g7615tv2.dtb' -print -quit)"
+          test -s "$RAM_FIT"
+          test -s "$SYSUPGRADE"
+          test -s "$DTB"
+
+          mkdir -p verify
+          mkimage -l "$RAM_FIT" | tee verify/ram-fit-list.txt
+          RAM_DEFAULT="$(fdtget -t s "$RAM_FIT" /configurations default)"
+          [ "$RAM_DEFAULT" = "conf@133wifi" ]
+          [ "$(fdtget -t s "$RAM_FIT" /configurations/conf@133wifi kernel)" = "kernel-1" ]
+          [ "$(fdtget -t s "$RAM_FIT" /configurations/conf@133wifi fdt)" = "fdt-1" ]
+          [ "$(fdtget -t s "$RAM_FIT" /configurations/conf@133wifi ramdisk)" = "initrd-1" ]
+
+          python3 - "$SYSUPGRADE" verify <<'PY'
+          import pathlib, sys, tarfile
+          image = pathlib.Path(sys.argv[1])
+          out = pathlib.Path(sys.argv[2])
+          with tarfile.open(image, "r:*") as tf:
+              names = tf.getnames()
+              controls = [n for n in names if n.endswith("/CONTROL")]
+              if len(controls) != 1:
+                  raise SystemExit(f"Expected one sysupgrade CONTROL, found {controls}")
+              board_dir = controls[0].rsplit("/", 1)[0]
+              for member in ("kernel", "root"):
+                  name = f"{board_dir}/{member}"
+                  item = tf.extractfile(name)
+                  if item is None:
+                      raise SystemExit(f"Missing {name} in sysupgrade archive")
+                  (out / member).write_bytes(item.read())
+          print(f"Archive board directory: {board_dir}")
+          print(f"Extracted kernel: {(out / 'kernel').stat().st_size} bytes")
+          print(f"Extracted root: {(out / 'root').stat().st_size} bytes")
+          PY
+
+          KERNEL="verify/kernel"
+          ROOTFS="verify/root"
+          KERNEL_SIZE="$(wc -c < "$KERNEL")"
+          ROOTFS_SIZE="$(wc -c < "$ROOTFS")"
+          [ "$KERNEL_SIZE" -gt 4096 ]
+          [ "$KERNEL_SIZE" -le $((16 * 1024 * 1024)) ]
+          [ "$ROOTFS_SIZE" -gt 4096 ]
+          [ "$ROOTFS_SIZE" -lt $((216 * 1024 * 1024)) ]
+          ROOT_MAGIC="$(od -An -tx1 -N4 "$ROOTFS" | tr -d ' \\n')"
+          [ "$ROOT_MAGIC" = "68737173" ] || {
+            echo "Expected SquashFS root payload (hsqs), got $ROOT_MAGIC"
+            exit 1
+          }
+
+          mkimage -l "$KERNEL" | tee verify/kernel-fit-list.txt
+          DEFAULT_CONF="$(fdtget -t s "$KERNEL" /configurations default)"
+          FIT_KERNEL="$(fdtget -t s "$KERNEL" /configurations/conf@133wifi kernel)"
+          FIT_FDT="$(fdtget -t s "$KERNEL" /configurations/conf@133wifi fdt)"
+          [ "$DEFAULT_CONF" = "conf@133wifi" ]
+          [ "$FIT_KERNEL" = "kernel-1" ]
+          [ "$FIT_FDT" = "fdt-1" ]
+          if fdtget -t s "$KERNEL" /configurations/conf@133wifi ramdisk >/dev/null 2>&1; then
+            echo "Permanent kernel FIT must not contain an initramfs ramdisk."
+            exit 1
+          fi
+
+          dtc -I dtb -O dts "$DTB" > verify/board.dts
+          python3 - verify/board.dts <<'PY'
+          import pathlib, re, sys
+          dts = pathlib.Path(sys.argv[1]).read_text()
+          expected = {
+              "partition@0": ("u-boot", 0x00000000, 0x00300000, True),
+              "partition@300000": ("others", 0x00300000, 0x00200000, True),
+              "partition@500000": ("parameter tags", 0x00500000, 0x00200000, True),
+              "partition@700000": ("wlan", 0x00700000, 0x00200000, True),
+              "partition@900000": ("usercfg", 0x00900000, 0x00800000, True),
+              "partition@1100000": ("dbus", 0x01100000, 0x00600000, True),
+              "partition@1700000": ("kernel", 0x01700000, 0x01000000, False),
+              "partition@2700000": ("ubi", 0x02700000, 0x0d800000, False),
+              "partition@ff00000": ("bbt_reserved", 0x0ff00000, 0x00100000, True),
+          }
+          for node, (label, offset, size, readonly) in expected.items():
+              m = re.search(r"\\b" + re.escape(node) + r"\\s*\\{([^}]*)\\}", dts, re.S)
+              if not m:
+                  raise SystemExit(f"Missing DTB partition node {node}")
+              body = m.group(1)
+              lm = re.search(r'label\\s*=\\s*"([^"]+)"', body)
+              rm = re.search(r"reg\\s*=\\s*<([^>]+)>", body)
+              if not lm or lm.group(1) != label:
+                  raise SystemExit(f"{node}: wrong/missing label")
+              if not rm:
+                  raise SystemExit(f"{node}: missing reg")
+              vals = [int(v, 0) for v in rm.group(1).split()]
+              if vals != [offset, size]:
+                  raise SystemExit(f"{node}: reg={vals}, expected={[offset, size]}")
+              if ("read-only" in body) != readonly:
+                  raise SystemExit(f"{node}: read-only flag mismatch")
+              if label == "ubi" and 'compatible = "linux,ubi"' not in body:
+                  raise SystemExit("ubi partition is missing linux,ubi compatible")
+          print("All nine NAND partitions match the intended candidate map.")
+          PY
+
+          sha256sum "$RAM_FIT" "$SYSUPGRADE" "$DTB" verify/kernel verify/root > SHA256SUMS
+          cp verify/ram-fit-list.txt verify/
+          cat SHA256SUMS
+          {
+            echo "RAM_FIT=$RAM_FIT"
+            echo "SYSUPGRADE=$SYSUPGRADE"
+            echo "DTB=$DTB"
+            echo "RAM_FIT_DEFAULT=$RAM_DEFAULT"
+            echo "SYSUPGRADE_FIT_DEFAULT=$DEFAULT_CONF"
+            echo "SYSUPGRADE_KERNEL_BYTES=$KERNEL_SIZE"
+            echo "SYSUPGRADE_ROOTFS_BYTES=$ROOTFS_SIZE"
+          } | tee build-manifest.txt
+          {
+            echo "### G7615TV2 dual-image build"
+            echo ""
+            echo "Both FIT images use `conf@133wifi`."
+            echo ""
+            echo "RAM rescue FIT, sysupgrade archive, DTB, extracted kernel/root and hashes are attached."
+            echo ""
+            echo "**The NAND layout is a candidate and must be verified against VID162 U-Boot output and a complete backup before flashing.**"
+            echo ""
+            echo "```"
+            cat SHA256SUMS
+            echo "```"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "RAM_FIT=$RAM_FIT" >> "$GITHUB_ENV"
+          echo "SYSUPGRADE=$SYSUPGRADE" >> "$GITHUB_ENV"
+          echo "DTB=$DTB" >> "$GITHUB_ENV"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zwrt-g7615tv2-permanent-build-logs
+          path: |
+            defconfig.log
+            download.log
+            build.log
+            verify/
+          if-no-files-found: warn
+
+      - name: Upload RAM recovery and sysupgrade images
+        if: success()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zwrt-g7615tv2-ram-and-nand-ubi
+          path: |
+            ${{ env.RAM_FIT }}
+            ${{ env.SYSUPGRADE }}
+            ${{ env.DTB }}
+            SHA256SUMS
+            build-manifest.txt
+            verify/ram-fit-list.txt
+            verify/kernel-fit-list.txt
+          if-no-files-found: error
