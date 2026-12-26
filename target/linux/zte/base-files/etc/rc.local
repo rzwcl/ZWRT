@@ -22,7 +22,8 @@ set dhcp.lan.limit='150'
 set dhcp.lan.leasetime='12h'
 set dhcp.lan.ignore='0'
 set uhttpd.main.home='/www'
-set uhttpd.main.listen_http='0.0.0.0:80'
+delete uhttpd.main.listen_http
+add_list uhttpd.main.listen_http='0.0.0.0:80'
 EOF
     uci commit network
     uci commit dhcp
