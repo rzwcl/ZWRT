@@ -232,14 +232,22 @@ jobs:
           grep -q 'kernel-1' fit-list.txt
 
           NPPT_STATUS="$(fdtget -t s "$DTB" /soc/ethernet@19000000 status)"
-          NPPT_LABEL="$(fdtget -t s "$DTB" /soc/ethernet@19000000 label)"
+          UNI_STATUS="$(fdtget -t s "$DTB" /soc/phy@16100000 status)"
+          XPCS0_STATUS="$(fdtget -t s "$DTB" /soc/ethernet-pcs@1a000000 status)"
+          GE_STATUS="$(fdtget -t s "$DTB" /soc/ethernet@19000000/ge-ports status)"
           [ "$NPPT_STATUS" = "okay" ]
-          [ "$NPPT_LABEL" = "wan" ]
-          for pair in "3:lan1" "2:lan2" "1:lan3" "0:lan4"; do
+          [ "$UNI_STATUS" = "okay" ]
+          [ "$XPCS0_STATUS" = "okay" ]
+          [ "$GE_STATUS" = "okay" ]
+          for pair in "1:lan2" "2:lan3" "3:lan4"; do
             reg="${pair%%:*}"
             label="${pair#*:}"
             [ "$(fdtget -t s "$DTB" "/soc/ethernet@19000000/ge-ports/port@${reg}" label)" = "$label" ]
           done
+          if fdtget -l "$DTB" /soc/ethernet@19000000/ge-ports | grep -qx 'port@0'; then
+            echo "Unverified SMAC0/PHY10 port mapping must not be present."
+            exit 1
+          fi
           printf '%s\\n' "$FDT_DESC" | grep -q 'zte_g7615tv2'
 
           sha256sum "$ITB" "$DTB" > SHA256SUMS
