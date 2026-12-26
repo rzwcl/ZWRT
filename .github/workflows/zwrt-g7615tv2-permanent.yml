@@ -134,12 +134,12 @@ jobs:
           mapfile -t SYSUPGRADES < <(find "$OUT" -maxdepth 1 -type f -name '*zte_g7615tv2*sysupgrade.bin' -print)
           if [ "${#RAMS[@]}" -ne 1 ]; then
             echo "Expected one G7615TV2 initramfs FIT, found ${#RAMS[@]}"
-            printf '%s\\n' "${RAMS[@]}"
+            printf '%s\n' "${RAMS[@]}"
             exit 1
           fi
           if [ "${#SYSUPGRADES[@]}" -ne 1 ]; then
             echo "Expected one G7615TV2 sysupgrade image, found ${#SYSUPGRADES[@]}"
-            printf '%s\\n' "${SYSUPGRADES[@]}"
+            printf '%s\n' "${SYSUPGRADES[@]}"
             exit 1
           fi
           RAM_FIT="${RAMS[0]}"
@@ -186,7 +186,7 @@ jobs:
           [ "$KERNEL_SIZE" -le $((16 * 1024 * 1024)) ]
           [ "$ROOTFS_SIZE" -gt 4096 ]
           [ "$ROOTFS_SIZE" -lt $((216 * 1024 * 1024)) ]
-          ROOT_MAGIC="$(od -An -tx1 -N4 "$ROOTFS" | tr -d ' \\n')"
+          ROOT_MAGIC="$(od -An -tx1 -N4 "$ROOTFS" | tr -d ' \n')"
           [ "$ROOT_MAGIC" = "68737173" ] || {
             echo "Expected SquashFS root payload (hsqs), got $ROOT_MAGIC"
             exit 1
@@ -220,12 +220,12 @@ jobs:
               "partition@ff00000": ("bbt_reserved", 0x0ff00000, 0x00100000, True),
           }
           for node, (label, offset, size, readonly) in expected.items():
-              m = re.search(r"\\b" + re.escape(node) + r"\\s*\\{([^}]*)\\}", dts, re.S)
+              m = re.search(r"\b" + re.escape(node) + r"\s*\{([^}]*)\}", dts, re.S)
               if not m:
                   raise SystemExit(f"Missing DTB partition node {node}")
               body = m.group(1)
-              lm = re.search(r'label\\s*=\\s*"([^"]+)"', body)
-              rm = re.search(r"reg\\s*=\\s*<([^>]+)>", body)
+              lm = re.search(r'label\s*=\s*"([^"]+)"', body)
+              rm = re.search(r"reg\s*=\s*<([^>]+)>", body)
               if not lm or lm.group(1) != label:
                   raise SystemExit(f"{node}: wrong/missing label")
               if not rm:
