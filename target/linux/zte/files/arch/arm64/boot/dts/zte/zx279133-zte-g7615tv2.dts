@@ -54,18 +54,14 @@
 };
 
 /*
- * MDIO0 PHY10 was also observed in the live scan. The shared ONU DTSI already
- * declares PHY11..13 and the direct-ge-ports child for SMAC1..3.
+ * The shared ZX279133 ONU topology binds only MDIO0 PHY11..13 to SMAC1..3.
+ * PHY10 is detected on this board, but its MAC/port attachment is not proven;
+ * do not invent a port@0 mapping for it.
  */
 &mdio0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&mdio0_pins>;
 	status = "okay";
-
-	phy10: ethernet-phy@a {
-		compatible = "ethernet-phy-ieee802.3-c22";
-		reg = <0xa>;
-	};
 };
 
 /* OEM conf@133wifi enables MDIO1 too; no unverified PHY binding is added. */
@@ -97,30 +93,26 @@
 	status = "okay";
 };
 
-/* NPPT's main SerDes conduit is a separate WAN netdev, never a LAN bridge port. */
-&nppt {
-	label = "wan";
-};
-
-/* Expose the four MDIO0-backed internal GE ports as the LAN switch group. */
+/*
+ * The common ONU DTSI supplies the NPPT + UNI-SerDes + XPCS0 data path.
+ * Keep that complete MAC/SerDes path enabled; do not rename NPPT as a
+ * standalone WAN port or disable the shared conduit used by direct GE.
+ *
+ * The verified ZX279133 direct-GE topology is SMAC1..3 on PHY11..13.
+ * Match the known G7615V2 port numbering: these are LAN2..LAN4. PHY10 is
+ * visible on MDIO0 but has no verified SMAC/port binding on this board.
+ */
 &direct_ge_ports {
-	port@3 {
-		label = "lan1";
-	};
-
-	port@2 {
+	port@1 {
 		label = "lan2";
 	};
 
-	port@1 {
+	port@2 {
 		label = "lan3";
 	};
 
-	port@0 {
-		reg = <0>;
+	port@3 {
 		label = "lan4";
-		phy-handle = <&phy10>;
-		phy-mode = "gmii";
 	};
 };
 
