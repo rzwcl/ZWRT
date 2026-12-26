@@ -8,6 +8,7 @@ on:
     paths:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615tv2.dts'
       - 'target/linux/zte/image/boards/community/zte_g7615tv2.mk'
+      - 'target/linux/zte/base-files/etc/rc.local'
       - '.github/workflows/zwrt-g7615tv2-ram.yml'
 
 permissions:
@@ -115,6 +116,7 @@ jobs:
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config
+          test -s target/linux/zte/base-files/etc/rc.local
           for pkg in luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap uhttpd uhttpd-mod-ubus uhttpd-mod-ucode dropbear dnsmasq-full firewall4 nftables-json kmod-zte-direct-ge kmod-zte-npu-pon; do
             grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "Required package missing after defconfig: ${pkg}"; exit 1; }
           done
