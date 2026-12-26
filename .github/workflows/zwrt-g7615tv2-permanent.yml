@@ -241,7 +241,7 @@ jobs:
           PY
 
           sha256sum "$RAM_FIT" "$SYSUPGRADE" "$DTB" verify/kernel verify/root > SHA256SUMS
-          cp verify/ram-fit-list.txt verify/
+          # ram-fit-list.txt is already inside verify/ and is uploaded with the directory.
           cat SHA256SUMS
           {
             echo "RAM_FIT=$RAM_FIT"
