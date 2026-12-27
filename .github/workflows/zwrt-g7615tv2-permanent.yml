@@ -7,6 +7,7 @@ on:
       - work/g7615tv2-nand-ubi
     paths:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615tv2.dts'
+      - 'target/linux/zte/base-files/lib/upgrade/platform.sh'
       - 'target/linux/zte/image/boards/community/zte_g7615tv2.mk'
       - '.github/workflows/zwrt-g7615tv2-permanent.yml'
 
