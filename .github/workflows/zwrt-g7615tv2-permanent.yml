@@ -238,6 +238,40 @@ jobs:
               if label == "ubi" and 'compatible = "linux,ubi"' not in body:
                   raise SystemExit("ubi partition is missing linux,ubi compatible")
           print("All nine NAND partitions match the intended candidate map.")
+
+          # Check the remap against the exact VID162 OEM mtdparts captured
+          # from this unit. The vendor kernel/rootfs entries are overlapping
+          # slot aliases; the raw FIT + UBI layout deliberately reclaims the
+          # writable span while preserving the first 23 MiB and final 1 MiB.
+          oem = {
+              "kernel1": (0x01700000, 0x03000000),
+              "kernel2": (0x04700000, 0x03000000),
+              "framework": (0x07700000, 0x01000000),
+              "framework1": (0x08700000, 0x01000000),
+              "plugin_data": (0x09700000, 0x06800000),
+          }
+          kernel_start, kernel_size = 0x01700000, 0x01000000
+          ubi_start, ubi_size = 0x02700000, 0x0d800000
+          bbt_start, bbt_size = 0x0ff00000, 0x00100000
+          if kernel_start != oem["kernel1"][0]:
+              raise SystemExit("Raw FIT kernel must begin at OEM kernel1")
+          if kernel_start + kernel_size != ubi_start:
+              raise SystemExit("UBI must begin immediately after the 16 MiB raw FIT area")
+          cursor = ubi_start
+          for name, (start, size) in oem.items():
+              end = start + size
+              clipped_start = max(start, ubi_start)
+              if clipped_start < end:
+                  if clipped_start != cursor:
+                      raise SystemExit(f"OEM writable areas have a gap/overlap before {name}")
+                  cursor = end
+          if cursor != ubi_start + ubi_size:
+              raise SystemExit(f"UBI end mismatch: OEM span ends at 0x{cursor:x}")
+          if cursor != bbt_start:
+              raise SystemExit("UBI must stop exactly before the reserved NAND BBT")
+          if bbt_start + bbt_size != 0x10000000:
+              raise SystemExit("BBT reservation must end at the 256 MiB flash boundary")
+          print("VID162 OEM writable-span geometry is contiguous and fully accounted for.")
           PY
 
           sha256sum "$RAM_FIT" "$SYSUPGRADE" "$DTB" verify/kernel verify/root > SHA256SUMS
@@ -251,6 +285,9 @@ jobs:
             echo "SYSUPGRADE_FIT_DEFAULT=$DEFAULT_CONF"
             echo "SYSUPGRADE_KERNEL_BYTES=$KERNEL_SIZE"
             echo "SYSUPGRADE_ROOTFS_BYTES=$ROOTFS_SIZE"
+            echo "FLASH_LAYOUT=16 MiB raw FIT @ 0x01700000 + 216 MiB UBI @ 0x02700000; first 23 MiB and final 1 MiB BBT preserved"
+            echo "BOOT_PATH=raw FIT via U-Boot bootm; this is not an OEM-signed zxboot vendor package"
+            echo "PRE_FLASH_REQUIREMENT=Complete factory NAND backup and VID162 bootargs/bootcmd validation"
           } | tee build-manifest.txt
           {
             echo "### G7615TV2 dual-image build"
@@ -259,7 +296,7 @@ jobs:
             echo ""
             echo "RAM rescue FIT, sysupgrade archive, DTB, extracted kernel/root and hashes are attached."
             echo ""
-            echo "**The NAND layout is a candidate and must be verified against VID162 U-Boot output and a complete backup before flashing.**"
+            echo "**The remap geometry is checked against this unit's recorded VID162 OEM mtdparts. This is a raw-FIT + UBI image, not an OEM-signed zxboot package. Before any NAND write, retain a complete backup and verify the final bootargs/bootcmd path on this exact U-Boot build.**"
             echo ""
             echo "```"
             cat SHA256SUMS

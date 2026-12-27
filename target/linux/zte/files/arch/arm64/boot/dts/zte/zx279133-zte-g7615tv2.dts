@@ -13,11 +13,13 @@
  * br-lan at 192.168.1.1 and starts DHCP/uHTTPd for RAM-only recovery.
  * The rc.local setup is idempotent and scoped to the VID162 board name.
  *
- * The first six factory partitions remain read-only. The remaining flash is
- * mapped as a 16 MiB raw FIT kernel, 216 MiB shared UBI, and a 1 MiB tail
- * reservation for the NAND bad-block table. This candidate map is derived
- * from the OEM slot offsets and related ZX279133 layouts; verify the actual
- * VID162 U-Boot map and complete NAND backup before any persistent write.
+ * The first six factory partitions remain read-only. The writable area uses
+ * the G7615-class 133s split: a 16 MiB raw FIT kernel at the start of OEM
+ * kernel1, followed by a 216 MiB shared UBI spanning the rest of kernel1,
+ * kernel2, framework, framework1 and plugin_data. The final 1 MiB NAND BBT
+ * area remains read-only. VID162 has its own dbus ordering and U-Boot build;
+ * confirm the actual bootargs/bootcmd transition and a complete NAND backup
+ * before any persistent write.
  */
 /dts-v1/;
 
