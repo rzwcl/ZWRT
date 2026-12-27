@@ -1467,6 +1467,304 @@ zte_g100_do_upgrade() {
 	echo b 2>/dev/null > /proc/sysrq-trigger
 }
 
+# ZTE ZXHN G7615TV2 (VID162): raw FIT "kernel" (16 MiB at 0x01700000)
+# followed by a shared 216 MiB UBI (0x02700000..0x0ff00000).  U-Boot reads
+# the raw kernel partition through its "kernel" mtdparts entry.  This board
+# has no OEM kernel2/rootfs2 fallback once the 216 MiB UBI is formatted.
+#
+# The first migration must write and verify UBI before touching the raw
+# kernel.  A failure after the first flash write holds in the rescue shell;
+# nand_do_upgrade() is deliberately not used because it invalidates the
+# kernel first and reboots on both success and failure.
+ZTE_G7615TV2_BOARD_DIR=""
+ZTE_G7615TV2_KERNEL_MAX=$((0x1000000))
+ZTE_G7615TV2_KTMP="/tmp/zte-g7615tv2-kernel.itb"
+ZTE_G7615TV2_IDX=""
+ZTE_G7615TV2_KMTD=""
+ZTE_G7615TV2_UMTD=""
+ZTE_G7615TV2_IMG=""
+ZTE_G7615TV2_CMD=""
+ZTE_G7615TV2_RSZ=0
+ZTE_G7615TV2_UBIDEV=""
+
+# Find a named MTD and check its geometry.  want_write=1 requires a writable
+# node; want_write=0 requires a read-only node.
+zte_g7615tv2_check_part() {
+	local name="$1" want_size="$2" want_ofs="$3" want_write="$4"
+	local idx size ofs
+
+	ZTE_G7615TV2_IDX=""
+	idx="$(find_mtd_index "$name")"
+	case "$idx" in
+	""|*[!0-9]*)
+		v "G7615TV2: \"$name\" MTD partition not found (or not unique)"
+		return 1
+		;;
+	esac
+
+	size="$(sed -n "s/^mtd${idx}: \([0-9a-fA-F]*\) .*/\1/p" /proc/mtd)"
+	if [ -z "$size" ] || [ $((0x$size)) -ne $((want_size)) ]; then
+		v "G7615TV2: mtd${idx} \"$name\" size 0x${size:-?} is not $want_size"
+		return 1
+	fi
+
+	ofs="$(cat "/sys/class/mtd/mtd${idx}/offset" 2>/dev/null)"
+	case "$ofs" in
+	""|*[!0-9]*)
+		v "G7615TV2: cannot read the offset of mtd${idx} \"$name\""
+		return 1
+		;;
+	esac
+	if [ "$ofs" -ne $((want_ofs)) ]; then
+		v "G7615TV2: mtd${idx} \"$name\" offset $ofs is not $want_ofs"
+		return 1
+	fi
+
+	[ -c "/dev/mtd${idx}" ] || {
+		v "G7615TV2: /dev/mtd${idx} \"$name\" is missing"
+		return 1
+	}
+	if [ "$want_write" = 1 ]; then
+		zte_mtd_is_writeable "$idx" || {
+			v "G7615TV2: mtd${idx} \"$name\" is read-only"
+			return 1
+		}
+	else
+		! zte_mtd_is_writeable "$idx" || {
+			v "G7615TV2: mtd${idx} \"$name\" must be read-only"
+			return 1
+		}
+	fi
+
+	ZTE_G7615TV2_IDX="$idx"
+}
+
+zte_g7615tv2_check_layout() {
+	local k u
+
+	[ "$(zte_board_name)" = "zte,g7615tv2" ] || return 1
+
+	ZTE_G7615TV2_KMTD=""
+	ZTE_G7615TV2_UMTD=""
+
+	# Immutable factory/calibration partitions.
+	zte_g7615tv2_check_part u-boot         0x300000 0x0       0 || return 1
+	zte_g7615tv2_check_part others         0x200000 0x300000  0 || return 1
+	zte_g7615tv2_check_part "parameter tags" 0x200000 0x500000 0 || return 1
+	zte_g7615tv2_check_part wlan           0x200000 0x700000  0 || return 1
+	zte_g7615tv2_check_part usercfg        0x800000 0x900000  0 || return 1
+	zte_g7615tv2_check_part dbus           0x600000 0x01100000 0 || return 1
+	zte_g7615tv2_check_part bbt_reserved   0x00100000 0x0ff00000  0 || return 1
+
+	k="$(find_mtd_index kernel)"
+	u="$(find_mtd_index ubi)"
+	[ -n "$k" ] && [ -n "$u" ] || return 1
+
+	zte_g7615tv2_check_part kernel 0x01000000 0x01700000 1 || return 1
+	ZTE_G7615TV2_KMTD="$ZTE_G7615TV2_IDX"
+	zte_g7615tv2_check_part ubi 0x0d800000 0x02700000 1 || return 1
+	ZTE_G7615TV2_UMTD="$ZTE_G7615TV2_IDX"
+
+	ZTE_G7615TV2_BOARD_DIR="sysupgrade-$(zte_board_name | tr ',' '_')"
+}
+
+zte_g7615tv2_check_image() {
+	local img="$1" cmd ftype ksz ktype rsz rtype kbsz kbad
+
+	zte_g7615tv2_check_layout || {
+		v "G7615TV2: unsupported MTD layout; refusing to flash"
+		return 1
+	}
+
+	cmd="$(identify_if_gzip "$img")cat"
+	ftype="$(identify "$img" "$cmd" "")"
+	case "$ftype" in
+	fit|ubi|ubifs|squashfs)
+		v "G7615TV2: refusing a bare $ftype image; use the sysupgrade tar"
+		return 1
+		;;
+	esac
+
+	if ! ($cmd < "$img" | tar tf - 2>/dev/null) | grep -qx "$ZTE_G7615TV2_BOARD_DIR/"; then
+		v "G7615TV2: image does not contain $ZTE_G7615TV2_BOARD_DIR/"
+		return 1
+	fi
+
+	nand_do_platform_check "$(zte_board_name)" "$img" || return 1
+
+	ktype="$(identify_tar "$img" "$cmd" "$ZTE_G7615TV2_BOARD_DIR/kernel")"
+	if [ "$ktype" != "fit" ]; then
+		v "G7615TV2: kernel is not a FIT (${ktype:-missing})"
+		return 1
+	fi
+	ksz="$( ($cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/kernel" | wc -c) 2>/dev/null )"
+	case "$ksz" in ""|*[!0-9]*) ksz=0 ;; esac
+	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$ZTE_G7615TV2_KERNEL_MAX" ]; then
+		v "G7615TV2: kernel size $ksz is outside 1..$ZTE_G7615TV2_KERNEL_MAX"
+		return 1
+	fi
+
+	kbsz="$(cat "/sys/class/mtd/mtd${ZTE_G7615TV2_KMTD}/erasesize" 2>/dev/null)"
+	kbad="$(cat "/sys/class/mtd/mtd${ZTE_G7615TV2_KMTD}/bad_blocks" 2>/dev/null)"
+	case "$kbsz" in ""|*[!0-9]*) kbsz=$((0x20000)) ;; esac
+	case "$kbad" in ""|*[!0-9]*) kbad=0 ;; esac
+	if [ "$ksz" -gt $((0x1000000 - kbad * kbsz)) ]; then
+		v "G7615TV2: kernel ($ksz) does not fit the good kernel blocks"
+		return 1
+	fi
+
+	rsz="$( ($cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/root" | wc -c) 2>/dev/null )"
+	case "$rsz" in ""|*[!0-9]*) rsz=0 ;; esac
+	rtype="$(identify_tar "$img" "$cmd" "$ZTE_G7615TV2_BOARD_DIR/root")"
+	if [ "$rsz" -le 0 ] || [ "$rtype" != "squashfs" ]; then
+		v "G7615TV2: root is not a non-empty squashfs (${rtype:-missing}, $rsz bytes)"
+		return 1
+	fi
+
+	return 0
+}
+
+# Keep the rescue system alive once flash may be half written.  Never return
+# after the first write has started; upgraded would otherwise reboot on stage2
+# exit even when platform_do_upgrade() returned an error.
+zte_g7615tv2_hold() {
+	local stage="$1"
+	shift
+	v "G7615TV2: $*"
+	v "G7615TV2: flash may be half written; NOT rebooting; do not power off"
+	case "$stage" in
+	ubi)
+		v "G7615TV2: UBI rootfs is bad or incomplete; kernel partition was not touched"
+		;;
+	kernel)
+		v "G7615TV2: kernel write/read-back failed; UBI rootfs is already written"
+		;;
+	esac
+	echo "G7615TV2 sysupgrade: $*; flash may be half written, not rebooting" > /dev/kmsg 2>/dev/null
+	sync
+	while :; do
+		if [ -c /dev/console ]; then
+			/bin/busybox ash < /dev/console > /dev/console 2>&1
+		fi
+		sleep 10
+	done
+}
+
+zte_g7615tv2_write_kernel() {
+	local ksz="$1" ksha="$2" rsha kdev="/dev/mtd${ZTE_G7615TV2_KMTD}"
+
+	v "G7615TV2: erasing $kdev..."
+	flash_erase "$kdev" 0 0 || {
+		v "G7615TV2: flash_erase $kdev failed"
+		return 1
+	}
+	nandwrite -p "$kdev" "$ZTE_G7615TV2_KTMP" || {
+		v "G7615TV2: nandwrite $kdev failed"
+		return 1
+	}
+	sync
+	rsha="$(nanddump -q --bb=skipbad "$kdev" 2>/dev/null | head -c "$ksz" | sha256sum | cut -d' ' -f1)"
+	[ "$rsha" = "$ksha" ] || {
+		v "G7615TV2: kernel read-back SHA mismatch (${rsha:-none} != $ksha)"
+		return 1
+	}
+	return 0
+}
+
+zte_g7615tv2_do_upgrade() {
+	local img="$1"
+	local cmd ftype ksz ktype rsz rtype ksha rsha rsha_expected rootvol ubidev try
+
+	ZTE_G7615TV2_IMG="$img"
+	zte_g7615tv2_check_layout || zte_g7615tv2_hold layout "MTD layout is not the expected G7615TV2 layout"
+
+	cmd="$(identify_if_gzip "$img")cat"
+	ftype="$(identify "$img" "$cmd" "")"
+	case "$ftype" in
+	fit|ubi|ubifs|squashfs)
+		zte_g7615tv2_hold pre "refusing a bare $ftype image"
+		;;
+	esac
+	if ! ($cmd < "$img" | tar tf - 2>/dev/null) | grep -qx "$ZTE_G7615TV2_BOARD_DIR/"; then
+		zte_g7615tv2_hold pre "image does not contain $ZTE_G7615TV2_BOARD_DIR/"
+	fi
+	nand_do_platform_check "$(zte_board_name)" "$img" || zte_g7615tv2_hold pre "sysupgrade tar verification failed"
+
+	ktype="$(identify_tar "$img" "$cmd" "$ZTE_G7615TV2_BOARD_DIR/kernel")"
+	[ "$ktype" = "fit" ] || zte_g7615tv2_hold pre "kernel is not a FIT"
+	ksz="$( ($cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/kernel" | wc -c) 2>/dev/null )"
+	case "$ksz" in ""|*[!0-9]*) ksz=0 ;; esac
+	[ "$ksz" -gt 0 ] && [ "$ksz" -le "$ZTE_G7615TV2_KERNEL_MAX" ] || \
+		zte_g7615tv2_hold pre "kernel size $ksz is outside the raw kernel partition"
+
+	rsz="$( ($cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/root" | wc -c) 2>/dev/null )"
+	case "$rsz" in ""|*[!0-9]*) rsz=0 ;; esac
+	rtype="$(identify_tar "$img" "$cmd" "$ZTE_G7615TV2_BOARD_DIR/root")"
+	[ "$rsz" -gt 0 ] && [ "$rtype" = "squashfs" ] || \
+		zte_g7615tv2_hold pre "root is not a non-empty squashfs"
+
+	ZTE_G7615TV2_CMD="$cmd"
+	ZTE_G7615TV2_RSZ="$rsz"
+	rm -f "$ZTE_G7615TV2_KTMP"
+	if ! $cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/kernel" > "$ZTE_G7615TV2_KTMP" || \
+	   [ ! -s "$ZTE_G7615TV2_KTMP" ]; then
+		rm -f "$ZTE_G7615TV2_KTMP"
+		zte_g7615tv2_hold pre "cannot extract the kernel"
+	fi
+	ksz="$(wc -c < "$ZTE_G7615TV2_KTMP")"
+	[ "$ksz" -gt 0 ] && [ "$ksz" -le "$ZTE_G7615TV2_KERNEL_MAX" ] || \
+		zte_g7615tv2_hold pre "extracted kernel size $ksz is outside the raw kernel partition"
+	ksha="$(sha256sum "$ZTE_G7615TV2_KTMP" | cut -d' ' -f1)"
+	[ -n "$ksha" ] || zte_g7615tv2_hold pre "cannot hash kernel"
+	rsha_expected="$( ($cmd < "$img" | tar xOf - "$ZTE_G7615TV2_BOARD_DIR/root" | sha256sum | cut -d' ' -f1) )"
+	[ -n "$rsha_expected" ] || zte_g7615tv2_hold pre "cannot hash rootfs"
+
+	# 1. UBI rootfs first.  CI_KERNPART=none prevents nand.sh from touching
+	# the raw kernel partition or creating a kernel UBI volume.
+	CI_KERNPART="none"
+	CI_UBIPART="ubi"
+	CI_ROOTPART="rootfs"
+	try=1
+	while :; do
+		v "G7615TV2: writing UBI rootfs (attempt $try/3; kernel untouched)"
+		ubidev=""
+		rootvol=""
+		rsha=""
+		if nand_do_flash_file "$img" "$cmd"; then
+			ubidev="$(nand_find_ubi "$CI_UBIPART")"
+			ZTE_G7615TV2_UBIDEV="${ubidev:-ubi0}"
+			rootvol="$(nand_find_volume "$ubidev" "$CI_ROOTPART")"
+			[ -n "$rootvol" ] && [ -c "/dev/$rootvol" ] && \
+				rsha="$(head -c "$rsz" "/dev/$rootvol" | sha256sum | cut -d' ' -f1)"
+		fi
+		[ -n "$rsha" ] && [ "$rsha" = "$rsha_expected" ] && break
+		[ "$try" -ge 3 ] && zte_g7615tv2_hold ubi "UBI rootfs write/read-back failed after $try attempts"
+		try=$((try + 1))
+	done
+	v "G7615TV2: UBI rootfs verified ($rsha)"
+
+	if [ -f /tmp/sysupgrade.tgz ]; then
+		nand_do_restore_config || v "G7615TV2: warning: configuration restore failed"
+	fi
+	sync
+
+	# 2. Kernel last, with erase, NAND-aware write and read-back SHA256.
+	try=1
+	until zte_g7615tv2_write_kernel "$ksz" "$ksha"; do
+		[ "$try" -ge 3 ] && zte_g7615tv2_hold kernel "kernel write/read-back failed after $try attempts"
+		try=$((try + 1))
+		v "G7615TV2: retrying kernel write ($try/3)"
+	done
+
+	rm -f "$ZTE_G7615TV2_KTMP"
+	v "G7615TV2: sysupgrade done; kernel sha256 $ksha verified"
+	sync
+	umount -a
+	reboot -f
+	sleep 5
+	echo b 2>/dev/null > /proc/sysrq-trigger
+}
+
 zte_pure_ubi_check_image() {
 	local img="$1"
 	local ubi cmd board_dir kmagic ksz rtype rsz part_sz
@@ -1551,6 +1849,10 @@ platform_check_image() {
 			;;
 		zte,zx279133-sr1010-max)
 			zte_sr1010_max_check_image "$1"
+			;;
+		zte,g7615tv2)
+			# 74: unsupported layout/image cannot be overridden with -F.
+			zte_g7615tv2_check_image "$1" || return 74
 			;;
 		*)
 			k1="$(find_mtd_index kernel1)"
@@ -1648,6 +1950,10 @@ platform_do_upgrade() {
 			;;
 		zte,zx279133-sr1010-max)
 			zte_sr1010_max_do_upgrade "$1"
+			;;
+		zte,g7615tv2)
+			zte_g7615tv2_do_upgrade "$1"
+			return
 			;;
 		*)
 			k1="$(find_mtd_index kernel1)"
