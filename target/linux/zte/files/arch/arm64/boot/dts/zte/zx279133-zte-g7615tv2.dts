@@ -52,9 +52,14 @@
 	};
 };
 
-/* Keep watchdog disabled during the first wired-management validation. */
+/*
+ * Keep WDT0 enabled so Linux takes over and services the hardware watchdog
+ * during RAM recovery. The SoC boot chain may leave WDT0 running across the
+ * kernel handoff; disabling its driver can cause a reset shortly after boot.
+ */
 &watchdog0 {
-	status = "disabled";
+	timeout-sec = <60>;
+	status = "okay";
 };
 
 /*
