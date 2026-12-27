@@ -204,6 +204,15 @@ jobs:
             exit 1
           fi
 
+          BOOTARGS="$(fdtget -t s "$DTB" /chosen zxic,bootargs)"
+          for arg in "ubi.mtd=ubi" "root=ubi0:rootfs" "rootfstype=squashfs" "rootwait"; do
+            case " $BOOTARGS " in
+              *" $arg "*) ;;
+              *) echo "Missing required kernel boot argument: $arg"; exit 1 ;;
+            esac
+          done
+          printf 'Verified TV2 kernel bootargs: %s\\n' "$BOOTARGS"
+
           dtc -I dtb -O dts "$DTB" > verify/board.dts
           python3 - verify/board.dts <<'PY'
           import pathlib, re, sys
@@ -287,6 +296,7 @@ jobs:
             echo "SYSUPGRADE_ROOTFS_BYTES=$ROOTFS_SIZE"
             echo "FLASH_LAYOUT=16 MiB raw FIT @ 0x01700000 + 216 MiB UBI @ 0x02700000; first 23 MiB and final 1 MiB BBT preserved"
             echo "BOOT_PATH=raw FIT via U-Boot bootm; this is not an OEM-signed zxboot vendor package"
+            echo "KERNEL_BOOTARGS=$BOOTARGS"
             echo "PRE_FLASH_REQUIREMENT=Complete factory NAND backup and VID162 bootargs/bootcmd validation"
           } | tee build-manifest.txt
           {

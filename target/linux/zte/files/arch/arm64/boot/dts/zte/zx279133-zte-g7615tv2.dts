@@ -29,6 +29,11 @@
 	model = "ZTE ZXHN G7615TV2";
 	compatible = "zte,g7615tv2", "zte,zxhn-g7615tv2", "zte,zx279133";
 
+	chosen {
+		/* CONFIG_CMDLINE_FORCE is handled by 236-of-fdt-zxic-bootargs.patch. */
+		zxic,bootargs = "earlycon console=ttyAMA0,115200n8 earlyprintk=pl011,0x10d0d000 swiotlb=128 vid=162 pcie_pme=nomsi pci=pcie_bus_safe mem=512M patch=9ff70000 ubi.mtd=ubi root=ubi0:rootfs rootfstype=squashfs ro rootwait";
+	};
+
 	reserved-memory {
 		/* 32 MiB MT7916 WOE DDR window; the Wi-Fi module is not auto-loaded. */
 		woe_ddr_reserved: buffer@93000000 {
