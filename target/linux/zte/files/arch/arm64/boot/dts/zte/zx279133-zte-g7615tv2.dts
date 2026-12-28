@@ -29,6 +29,17 @@
 	model = "ZTE ZXHN G7615TV2";
 	compatible = "zte,g7615tv2", "zte,zxhn-g7615tv2", "zte,zx279133";
 
+	chosen {
+		/*
+		 * The ZX279133 kernel is built with CONFIG_CMDLINE_FORCE=y.
+		 * Patch 236 consumes this property in preference to the
+		 * compiled-in cmdline, so U-Boot's /chosen/bootargs alone is
+		 * insufficient for the permanent UBI root.
+		 */
+		zxic,bootargs = "console=ttyAMA0,115200n8 earlycon patch=9ff70000 bootsel=0 earlyprintk=pl011,0x10d0d000 swiotlb=128 vid=162 pcie_pme=nomsi mem=512M pci=pcie_bus_safe ubi.mtd=ubi root=ubi0:rootfs rootfstype=squashfs ro rootwait";
+	};
+
+
 	reserved-memory {
 		/* 32 MiB MT7916 WOE DDR window; the Wi-Fi module is not auto-loaded. */
 		woe_ddr_reserved: buffer@93000000 {
