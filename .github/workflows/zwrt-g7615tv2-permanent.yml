@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - work/g7615tv2-nand-ubi
+      - debug/g7615tv2-zxdbg-d27279b
     paths:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615tv2.dts'
       - 'target/linux/zte/image/boards/community/zte_g7615tv2.mk'
