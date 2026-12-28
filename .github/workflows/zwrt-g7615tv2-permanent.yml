@@ -113,6 +113,15 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare kernel source and inject serial ZXDBG markers
+        run: |
+          set -euo pipefail
+          make target/linux/prepare V=s 2>&1 | tee kernel-prepare.log
+          python3 scripts/ci/inject-g7615tv2-zxdbg.py
+          marker_count="$(grep -Roh 'ZXDBG ' build_dir --include='zx279133-*.c' | wc -l)"
+          echo "Generated source ZXDBG marker count: ${marker_count}"
+          test "${marker_count}" -eq 22
+
       - name: Build both image types
         run: |
           set -euo pipefail
@@ -315,6 +324,7 @@ jobs:
           path: |
             defconfig.log
             download.log
+            kernel-prepare.log
             build.log
             verify/
           if-no-files-found: warn
