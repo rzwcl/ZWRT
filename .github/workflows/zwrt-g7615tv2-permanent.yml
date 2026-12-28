@@ -220,7 +220,7 @@ jobs:
           python3 - "$KERNEL" <<'PYZXDBG'
           import pathlib, sys, zlib
           payload = pathlib.Path(sys.argv[1]).read_bytes()
-          offset = payload.find(b"\\x1f\\x8b\\x08")
+          offset = payload.find(b"\x1f\x8b\x08")
           if offset < 0:
               raise SystemExit("No gzip-compressed kernel payload found in sysupgrade FIT")
           image = zlib.decompress(payload[offset:], 16 + zlib.MAX_WBITS)
