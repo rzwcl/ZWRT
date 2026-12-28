@@ -180,7 +180,7 @@ def patch_ge(path: Path) -> None:
              '\tpr_emerg("ZXDBG adjust_link enter link=%d\\n", phydev ? phydev->link : -1);\n'
              '\tif (!phydev',
              "adjust_link enter"),
-            ("\t\t\t\t\t\t\t       rx_pause);\n"
+            ("\t\t\t\t\t\t       rx_pause);\n"
              "\t\tnetif_carrier_on(ndev);",
              '\t\t\t\t\t\t\t       rx_pause);\n'
              '\t\tpr_emerg("ZXDBG adjust_link A\\n");\n'
