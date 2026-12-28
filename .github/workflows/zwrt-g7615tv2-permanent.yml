@@ -215,6 +215,21 @@ jobs:
             exit 1
           fi
 
+          # The direct GE driver and its NPU/SMAC core must be built into
+          # Image, not left as .ko files in the SquashFS root filesystem.
+          python3 - "$KERNEL" <<'PYZXDBG'
+          import pathlib, sys, zlib
+          payload = pathlib.Path(sys.argv[1]).read_bytes()
+          offset = payload.find(b"\\x1f\\x8b\\x08")
+          if offset < 0:
+              raise SystemExit("No gzip-compressed kernel payload found in sysupgrade FIT")
+          image = zlib.decompress(payload[offset:], 16 + zlib.MAX_WBITS)
+          count = image.count(b"ZXDBG ")
+          print(f"Decompressed sysupgrade kernel Image ZXDBG count: {count}")
+          if count < 22:
+              raise SystemExit(f"Expected at least 22 ZXDBG strings in kernel Image, found {count}")
+          PYZXDBG
+
           dtc -I dtb -O dts "$DTB" > verify/board.dts
           python3 - verify/board.dts <<'PY'
           import pathlib, re, sys
