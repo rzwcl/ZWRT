@@ -175,8 +175,8 @@ def patch_ge(path: Path) -> None:
         "static void zx279133_ge_adjust_link(struct net_device *ndev)",
         "/*\n * Only apply ZTE's internal ZX279051 GE PHY",
         [
-            ("\tstruct phy_device *phydev = port->phydev;\n\n\tif (!phydev",
-             '\tstruct phy_device *phydev = port->phydev;\n\n'
+            ("\tbool tx_pause = false, rx_pause = false;\n\n\tif (!phydev",
+             '\tbool tx_pause = false, rx_pause = false;\n\n'
              '\tpr_emerg("ZXDBG adjust_link enter link=%d\\n", phydev ? phydev->link : -1);\n'
              '\tif (!phydev',
              "adjust_link enter"),
