@@ -196,6 +196,27 @@ def patch_ge(path: Path) -> None:
     path.write_text(text)
 
 
+def force_linkup_drivers_builtin(path: Path) -> None:
+    text = path.read_text()
+    text = replace_once(
+        text,
+        "obj-$(CONFIG_ZTE_ZX279133_ETH) += npu.o",
+        "obj-y += npu.o",
+        "Kbuild: force NPU/SMAC core into kernel image",
+    )
+    text = replace_once(
+        text,
+        "obj-$(CONFIG_ZTE_ZX279133_DIRECT_GE) += zx279133-ge.o",
+        "obj-y += zx279133-ge.o",
+        "Kbuild: force direct GE netdev into kernel image",
+    )
+    path.write_text(text)
+    check = path.read_text()
+    if "obj-y += npu.o" not in check or "obj-y += zx279133-ge.o" not in check:
+        raise SystemExit("Kbuild built-in conversion did not persist")
+    print("Forced npu.o and zx279133-ge.o into vmlinux (built-in, not .ko)")
+
+
 def main() -> None:
     files = {
         "mac": find_driver_source("zx279133-mac.c"),
@@ -210,6 +231,7 @@ def main() -> None:
     patch_mac(files["mac"])
     patch_netdev(files["netdev"])
     patch_ge(files["ge"])
+    force_linkup_drivers_builtin(files["mac"].parent / "Makefile")
 
     total = sum(p.read_text().count("ZXDBG ") for p in files.values())
     if total != 22:
