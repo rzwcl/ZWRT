@@ -182,7 +182,7 @@ def patch_ge(path: Path) -> None:
              "adjust_link enter"),
             ("\t\t\t\t\t\t       rx_pause);\n"
              "\t\tnetif_carrier_on(ndev);",
-             '\t\t\t\t\t\t\t       rx_pause);\n'
+             '\t\t\t\t\t\t       rx_pause);\n'
              '\t\tpr_emerg("ZXDBG adjust_link A\\n");\n'
              '\t\tnetif_carrier_on(ndev);',
              "adjust_link after GE link-up"),
