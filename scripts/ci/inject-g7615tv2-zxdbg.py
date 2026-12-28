@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# This diagnostic build deliberately links both link-up driver objects into vmlinux.
 """Inject serial-visible ZXDBG markers into the final patched G7615TV2 GE link-up path."""
 from pathlib import Path
 
