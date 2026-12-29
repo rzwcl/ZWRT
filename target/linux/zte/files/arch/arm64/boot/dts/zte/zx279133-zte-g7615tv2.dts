@@ -46,6 +46,15 @@
 			reg = <0x0 0x93000000 0x0 0x02000000>;
 			no-map;
 		};
+		/* 1 MiB ramoops region for pstore console/panic capture (free @ 0x8f000000). */
+		ramoops: ramoops@8f000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x8f000000 0x0 0x00100000>;
+			record-size = <0x00010000>;
+			console-size = <0x00040000>;
+			pmsg-size = <0x00020000>;
+			no-map;
+		};
 	};
 
 	soc {
