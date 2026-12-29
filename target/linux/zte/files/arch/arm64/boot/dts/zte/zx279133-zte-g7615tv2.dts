@@ -73,11 +73,22 @@
 	status = "okay";
 };
 
-/* OEM conf@133wifi enables MDIO1 too; no unverified PHY binding is added. */
+/*
+ * Align with G7615V2/F7615TV3: keep MDIO1 disabled (p2-0/p2-1 pinmux conflict
+ * hypothesis) and apply the same pad / PWM pin selection.
+ */
 &mdio1 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&mdio1_pins>;
-	status = "okay";
+	status = "disabled";
+};
+
+&pinctrl {
+	zte,pad-cfg = <0x6c 0x228a2890>;
+};
+
+&pwm_pins {
+	pins = "p0-13";
 };
 
 /* Keep the two OEM-enabled PCIe roots available for later Wi-Fi work. */
