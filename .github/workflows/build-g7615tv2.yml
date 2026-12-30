@@ -1,0 +1,145 @@
+name: Build G7615TV2 (Wi-Fi 6 + NNP, Linux 7.3.10)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - build/g7615tv2-wifi-nnp-7.3.10
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g7615tv2-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build branch
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Update and install feeds
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build_logs
+          ./scripts/feeds update -a 2>&1 | tee build_logs/feeds-update.log
+          ./scripts/feeds install -a 2>&1 | tee build_logs/feeds-install.log
+
+      - name: Configure G7615TV2 profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y
+          CONFIG_TARGET_ROOTFS_SQUASHFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7916-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+          CONFIG_PACKAGE_zte-wlan-caldata=y
+          CONFIG_PACKAGE_kmod-nnp=y
+          CONFIG_PACKAGE_nnp-firmware=y
+          CONFIG_PACKAGE_kmod-zte-nnp-wed=y
+          CONFIG_PACKAGE_zte-nnp-wed-diag=y
+          CONFIG_PACKAGE_npu-qos=y
+          CONFIG_PACKAGE_sqm-npu-policy=y
+          EOF
+          make defconfig 2>&1 | tee build_logs/defconfig.log
+
+          grep -q '^LINUX_VERSION-7.3 = .10$' target/linux/generic/kernel-7.3
+          grep -q '^CONFIG_TARGET_zte=y$' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615tv2=y$' .config
+          grep -q '^CONFIG_TARGET_ROOTFS_SQUASHFS=y$' .config
+
+          for package in \
+            kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata \
+            kmod-nnp nnp-firmware kmod-zte-nnp-wed zte-nnp-wed-diag \
+            npu-qos sqm-npu-policy; do
+            if ! grep -Eq "^CONFIG_(PACKAGE|DEFAULT)_${package}=y$" .config; then
+              echo "ERROR: expected package not selected after make defconfig: ${package}" >&2
+              exit 1
+            fi
+          done
+
+          {
+            echo "=== Kernel version source ==="
+            grep -E '^(LINUX_VERSION|LINUX_KERNEL_HASH)' target/linux/generic/kernel-7.3
+            echo "=== Selected target and packages ==="
+            grep -E '^CONFIG_(TARGET_zte|TARGET_ROOTFS_(SQUASHFS|INITRAMFS)|PACKAGE_(kmod-(cfg80211|mac80211|mt76-core|mt76-connac|mt7915e|mt7916-firmware|nnp|zte-nnp-wed|zte-zx279201)|nnp-firmware|wpad-openssl|zte-wlan-caldata|npu-qos|sqm-npu-policy)|DEFAULT_(kmod-(cfg80211|mac80211|mt76-core|mt76-connac|mt7915e|mt7916-firmware|nnp|zte-nnp-wed|zte-zx279201)|nnp-firmware|wpad-openssl|zte-wlan-caldata|npu-qos|sqm-npu-policy))=y$' .config || true
+          } | tee build_logs/config-summary.txt
+          cp .config build_logs/dot-config
+
+      - name: Download sources
+        shell: bash
+        run: |
+          set -o pipefail
+          make download -j"$(nproc)" V=s 2>&1 | tee build_logs/download.log
+
+      - name: Build firmware and packages
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build_logs/build.log
+
+      - name: Stage firmware, packages, config and checksums
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p artifacts/target artifacts/packages artifacts/build-logs
+          if [ -d bin/targets/zte/zx279133 ]; then
+            cp -a bin/targets/zte/zx279133/. artifacts/target/
+          fi
+
+          package_names="kmod-cfg80211 kmod-mac80211 kmod-mt76-core kmod-mt76-connac kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata kmod-nnp nnp-firmware kmod-zte-nnp-wed zte-nnp-wed-diag kmod-zte-zx279201 npu-qos sqm-npu-policy"
+          for package in $package_names; do
+            find bin/packages -type f \( -name "${package}_*.apk" -o -name "${package}_*.ipk" \) -exec cp -f {} artifacts/packages/ \; 2>/dev/null
+          done
+
+          cp .config artifacts/build-config 2>/dev/null
+          cp build_logs/* artifacts/build-logs/ 2>/dev/null
+          {
+            echo "repository=rzwcl/ZWRT"
+            echo "branch=build/g7615tv2-wifi-nnp-7.3.10"
+            echo "source_commit=${GITHUB_SHA}"
+            grep -E '^(LINUX_VERSION|LINUX_KERNEL_HASH)' target/linux/generic/kernel-7.3
+          } > artifacts/build-info.txt
+
+          if [ -d artifacts ]; then
+            (cd artifacts && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+          fi
+
+      - name: Upload build artifacts and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7615tv2-zwrt-7.3.10-${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
